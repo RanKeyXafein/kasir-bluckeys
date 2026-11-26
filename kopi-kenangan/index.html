@@ -570,6 +570,7 @@
   const KANTONG_PER_QTY   = 3; // 1 kantong menampung 3 item, lebih dari itu otomatis nambah kantong
   const ADDON_PRICE        = 6000;
   const MILK_OATSIDE_PRICE = 3000;
+  const SINGLE_ITEM_FEE    = 2000; // biaya tambahan otomatis kalau pesanan cuma 1 item total, hilang kalau lebih dari 1
 
   function kantongQtyFor(itemCount){
     return itemCount > 0 ? Math.ceil(itemCount / KANTONG_PER_QTY) : 0;
@@ -680,7 +681,7 @@
    },
    {
     "name": "Bundle Premium Frappe",
-    "desc": "Drink Apapun + Frappe Apapun \u2014 khusus request customer",
+    "desc": "Drink Apapun + Frappe Apapun — khusus request customer",
     "isBundle": true,
     "isPremiumFrappe": true,
     "tiers": [
@@ -710,6 +711,57 @@
   "id": "bundle",
   "title": "Bundle",
   "items": BUNDLE_ITEMS
+ },
+ {
+  "id": "menu-baru",
+  "title": "Cheesecake Berrylicious",
+  "items": [
+   {
+    "name": "Bluebericano",
+    "price": 14500,
+    "priceLarge": 18000
+   },
+   {
+    "name": "Strawbericano",
+    "price": 14500,
+    "priceLarge": 18000
+   },
+   {
+    "name": "Creamy Cheesecake Latte",
+    "price": 16000,
+    "priceLarge": 19500
+   },
+   {
+    "name": "Strawberry Cheesecake Frappe",
+    "price": 18000,
+    "priceLarge": 21500
+   },
+   {
+    "name": "Blueberry Cheesecake Frappe",
+    "price": 18000,
+    "priceLarge": 21500
+   },
+   {
+    "name": "Strawberry Cheesycake",
+    "price": 15000
+   },
+   {
+    "name": "Cookies n' Cream Cheesecake",
+    "price": 15000
+   },
+   {
+    "name": "Cheese Cream Long Bread",
+    "price": 11500
+   },
+   {
+    "name": "Vanilla Cream Long Bread",
+    "price": 11000
+   },
+   {
+    "name": "Choco Cream Long Bread",
+    "price": 11500
+   }
+  ]
  },
  {
   "id": "coffee",
@@ -1927,7 +1979,7 @@
       subtotal += sub; count += l.qty;
       const label = czLineLabel(l);
       return `<div class="line">
-        <span class="l-name">${l.name} <small>${label ? "(" + label + ") " : ""}\u00d7${l.qty}</small></span>
+        <span class="l-name">${l.name} <small>${label ? "(" + label + ") " : ""}×${l.qty}</small></span>
         <span class="l-amt">${rupiah(sub)} <button class="l-remove" data-remove-line="${l.lineId}" title="Hapus">✕</button></span>
       </div>`;
     });
@@ -1936,19 +1988,26 @@
       linesEl.innerHTML = '<p class="empty">Belum ada yang dipilih.<br>Yuk mulai pilih pesanan</p>';
     } else {
       linesEl.innerHTML = lines.join("");
+      if(count === 1){
+        linesEl.innerHTML += `<div class="line">
+          <span class="l-name">Biaya 1 Item</span>
+          <span class="l-amt">${rupiah(SINGLE_ITEM_FEE)}</span>
+        </div>`;
+      }
       if(kantong){
         const kQty = kantongQtyFor(count);
         linesEl.innerHTML += `<div class="line">
-          <span class="l-name">Tas belanja <small>\u00d7${kQty}</small></span>
+          <span class="l-name">Tas belanja <small>×${kQty}</small></span>
           <span class="l-amt">${rupiah(kQty * KANTONG_PRICE)}</span>
         </div>`;
       }
     }
 
     const kantongTotal = (kantong && lines.length > 0) ? kantongQtyFor(count) * KANTONG_PRICE : 0;
-    const total = subtotal + kantongTotal;
+    const singleItemFee = (count === 1) ? SINGLE_ITEM_FEE : 0;
+    const total = subtotal + kantongTotal + singleItemFee;
     totalEl.textContent = rupiah(total);
-    countEl.textContent = count + " item \u00b7 Sudah Include Diskon 50% + Fee";
+    countEl.textContent = count + " item · Sudah Include Diskon 50% + Fee";
     orderBtn.disabled = count === 0;
   }
 
@@ -2022,6 +2081,11 @@
     }).join(br);
 
     let total = subtotal;
+    let singleFeeLine = "";
+    if(totalQty === 1){
+      total += SINGLE_ITEM_FEE;
+      singleFeeLine = br + `Biaya 1 Item  ${rupiah(SINGLE_ITEM_FEE)}`;
+    }
     let tasLine = "";
     if(kantong){
       const kQty = kantongQtyFor(totalQty);
@@ -2045,6 +2109,7 @@
     inner += garis + br;
     inner += br;
     inner += itemLines;
+    inner += singleFeeLine;
     inner += tasLine;
     inner += br + br;
     inner += garis + br;
