@@ -481,6 +481,9 @@
     <button class="search-btn" id="searchOpenBtn" aria-label="Cari menu">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="22" y2="22"/></svg>
     </button>
+    <button class="search-btn" id="quickGenOpenBtn" aria-label="Generate harga cepat" title="Generate harga cepat (paste list orderan)">
+      <svg viewBox="0 0 24 24"><polygon points="13 2 4 14 6.5 14 6.5 22 15 10 12 10 13 2"/></svg>
+    </button>
   </div>
 </nav>
 
@@ -507,6 +510,10 @@
 
 <div class="customize-overlay" id="historyOverlay">
   <div class="customize-box" id="historyBox" style="width:min(560px,100%)"></div>
+</div>
+
+<div class="customize-overlay" id="quickGenOverlay">
+  <div class="customize-box" id="quickGenBox" style="width:min(640px,100%)"></div>
 </div>
 
 <main class="wrap">
@@ -2417,6 +2424,205 @@
     });
 
     bindOBR();
+  });
+
+
+  // ============ QUICK GENERATE (input list orderan -> harga & total langsung) ============
+  const quickGenOverlay = document.getElementById("quickGenOverlay");
+  const quickGenBox     = document.getElementById("quickGenBox");
+
+  const QG_SIZE_LARGE_WORDS = /\b(large|besar|ls|ukuran besar)\b/i;
+  const QG_SIZE_REG_WORDS   = /\b(reg|reguler|regular|small|biasa|kecil)\b/i;
+
+  let qgText = "";
+  let qgResults = [];
+
+  function qgNormalize(s){
+    return s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function qgParseLine(raw){
+    let line = raw.trim();
+    if(!line) return null;
+
+    // qty di depan: "2x bluebericano large" / "2 bluebericano large"
+    let qty = 1;
+    let m = line.match(/^(\d+)\s*[xX]?\s+(.+)$/);
+    if(m){
+      qty = parseInt(m[1], 10) || 1;
+      line = m[2];
+    } else {
+      // qty di belakang: "bluebericano large x2" / "bluebericano large (2)"
+      m = line.match(/^(.*?)\s*[xX]\s*(\d+)\s*$/);
+      if(m){
+        line = m[1];
+        qty = parseInt(m[2], 10) || 1;
+      } else {
+        m = line.match(/^(.*?)\s*\(\s*(\d+)\s*\)\s*$/);
+        if(m){ line = m[1]; qty = parseInt(m[2], 10) || 1; }
+      }
+    }
+
+    // ukuran
+    let size = "reg";
+    if(QG_SIZE_LARGE_WORDS.test(line)){
+      size = "large";
+      line = line.replace(QG_SIZE_LARGE_WORDS, "").trim();
+    } else if(QG_SIZE_REG_WORDS.test(line)){
+      size = "reg";
+      line = line.replace(QG_SIZE_REG_WORDS, "").trim();
+    }
+
+    const query = qgNormalize(line);
+    const poolItems = ALL.filter(it => !it.isBundle);
+    if(!query) return { raw, qty, size, item: null };
+
+    // 1) exact match nama item
+    let item = poolItems.find(it => qgNormalize(it.name) === query);
+
+    // 2) substring match (nama item mengandung query, atau sebaliknya)
+    if(!item){
+      const candidates = poolItems.filter(it => {
+        const n = qgNormalize(it.name);
+        return n.includes(query) || query.includes(n);
+      });
+      if(candidates.length){
+        candidates.sort((a, b) => Math.abs(qgNormalize(a.name).length - query.length) - Math.abs(qgNormalize(b.name).length - query.length));
+        item = candidates[0];
+      }
+    }
+
+    // 3) token overlap scoring
+    if(!item){
+      const qWords = query.split(" ").filter(Boolean);
+      let best = null, bestScore = 0;
+      poolItems.forEach(it => {
+        const nWords = qgNormalize(it.name).split(" ").filter(Boolean);
+        const common = qWords.filter(w => nWords.includes(w)).length;
+        const score = common / Math.max(qWords.length, 1);
+        if(score > bestScore){ bestScore = score; best = it; }
+      });
+      if(best && bestScore >= 0.5) item = best;
+    }
+
+    return { raw, qty, size, item: item || null };
+  }
+
+  function qgParseText(text){
+    return text.split("\n").map(qgParseLine).filter(Boolean);
+  }
+
+  function qgUnitPrice(item, size){
+    return (item.hasSize && size === "large") ? item.priceLarge : item.price;
+  }
+
+  function renderQuickGenBox(){
+    qgResults = qgText.trim() ? qgParseText(qgText) : [];
+
+    const matched = qgResults.filter(r => r.item);
+    const unmatched = qgResults.filter(r => !r.item);
+    const total = matched.reduce((sum, r) => sum + qgUnitPrice(r.item, r.size) * r.qty, 0);
+
+    let rowsHtml = "";
+    if(qgResults.length === 0){
+      rowsHtml = `<p style="font-family:Inter,sans-serif;font-size:12.5px;color:var(--ink-dim);text-align:center;padding:14px 0">Belum ada orderan. Ketik di atas lalu hasilnya muncul di sini.</p>`;
+    } else {
+      rowsHtml = qgResults.map(r => {
+        if(r.item){
+          const unit = qgUnitPrice(r.item, r.size);
+          const sizeLabel = r.item.hasSize ? (r.size === "large" ? "Large" : "Reguler") : null;
+          const metaParts = [sizeLabel, "x" + r.qty].filter(Boolean);
+          return `<div class="cz-syrup-row" style="cursor:default">
+            <span class="cz-syrup-name">${r.item.name} <small style="font-weight:400;color:var(--ink-dim)">(${metaParts.join(" · ")})</small></span>
+            <span class="cz-syrup-price">${rupiah(unit * r.qty)}</span>
+          </div>`;
+        } else {
+          return `<div class="cz-syrup-row" style="cursor:default;border-color:#e8b98a;background:#fff6ec">
+            <span class="cz-syrup-name" style="color:#a04000">⚠ "${r.raw}"</span>
+            <span class="cz-syrup-price" style="color:#a04000">tidak dikenali</span>
+          </div>`;
+        }
+      }).join("");
+    }
+
+    quickGenBox.innerHTML = `
+      <div class="cz-head">
+        <div>
+          <div class="cz-head-name">⚡ Generate Harga Cepat</div>
+          <div class="cz-head-price">Paste list orderan, langsung keluar harga &amp; total</div>
+        </div>
+        <button class="cz-close" id="qgCloseBtn">✕</button>
+      </div>
+      <div class="cz-body">
+        <div class="cz-section" style="margin-top:0">
+          <div class="cz-section-title">List Orderan</div>
+          <textarea class="cz-note" id="qgInput" style="min-height:110px;font-family:'Spline Sans Mono',monospace" placeholder="Contoh:&#10;kopi kenangan mantan large&#10;2x spanish latte&#10;bluebericano large&#10;salt bread sausage x3">${qgText}</textarea>
+          <p style="font-family:'Inter',sans-serif;font-size:11.5px;color:var(--ink-dim);margin-top:8px;line-height:1.5">1 baris = 1 menu. Tambahkan "large"/"besar" untuk size Large (default Reguler), dan "2x" / "x2" untuk jumlah. Menu bundle tidak didukung di sini, tambahkan manual lewat tombol Pilih.</p>
+        </div>
+        <div class="cz-section" id="qgResultsWrap">${rowsHtml}</div>
+        <div class="cz-qty-row">
+          <div class="cz-section-title" style="margin-bottom:0">Total (${matched.reduce((s,r)=>s+r.qty,0)} item${unmatched.length ? ", " + unmatched.length + " belum dikenali" : ""})</div>
+          <span class="cz-total">${rupiah(total)}</span>
+        </div>
+      </div>
+      <div class="cz-footer">
+        <span style="font-family:'Inter',sans-serif;font-size:12px;color:var(--ink-dim)">Belum termasuk tas belanja</span>
+        <button class="cz-add-btn" id="qgAddBtn" ${matched.length ? "" : "disabled style=\"opacity:.5;cursor:not-allowed\""}>Tambahkan ke Keranjang</button>
+      </div>`;
+
+    document.getElementById("qgCloseBtn").addEventListener("click", closeQuickGen);
+
+    const qgInputEl = document.getElementById("qgInput");
+    qgInputEl.addEventListener("input", () => {
+      qgText = qgInputEl.value;
+      const caret = qgInputEl.selectionStart;
+      renderQuickGenBox();
+      const newEl = document.getElementById("qgInput");
+      newEl.focus();
+      newEl.setSelectionRange(caret, caret);
+    });
+
+    if(matched.length){
+      document.getElementById("qgAddBtn").addEventListener("click", () => {
+        matched.forEach(r => {
+          lineSeq++;
+          const sizeLabel = r.item.hasSize ? (r.size === "large" ? "Large" : "Reguler") : null;
+          cartLines.push({
+            lineId: "L" + lineSeq,
+            itemId: r.item.id,
+            name: r.item.name,
+            size: sizeLabel,
+            note: "",
+            qty: r.qty,
+            unitPrice: qgUnitPrice(r.item, r.size),
+            addOns: [],
+            milkOatside: false,
+          });
+        });
+        updateItemBadges();
+        render();
+        qgText = "";
+        closeQuickGen();
+      });
+    }
+  }
+
+  function openQuickGen(){
+    qgText = "";
+    renderQuickGenBox();
+    quickGenOverlay.classList.add("open");
+  }
+
+  function closeQuickGen(){
+    quickGenOverlay.classList.remove("open");
+  }
+
+  document.getElementById("quickGenOpenBtn").addEventListener("click", openQuickGen);
+  quickGenOverlay.addEventListener("click", e => {
+    if(e.target === quickGenOverlay) closeQuickGen();
+  });
+  document.addEventListener("keydown", e => {
+    if(e.key === "Escape" && quickGenOverlay.classList.contains("open")) closeQuickGen();
   });
 
 
